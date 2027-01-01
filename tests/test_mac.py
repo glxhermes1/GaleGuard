@@ -70,10 +70,11 @@ class MacEngineTests(unittest.TestCase):
         fake = tmp / "sing-box"
         fake.write_text(FAKE_ENGINE)
         self.log = tmp / "engine.log"
-        for p in (mock.patch("engine.ENGINE_EXE", fake), mock.patch.object(mac_engine, "ENGINE_EXE", fake),
+        for p in (mock.patch.object(mac_engine, "ENGINE_EXE", fake),
                   mock.patch.object(mac_engine, "LOG_PATH", self.log),
                   mock.patch.object(mac_engine, "other_vpn_interface", lambda: None),
-                  mock.patch("engine.resolve_hosts", lambda h: [mock.Mock(hostname=h[0], address="203.0.113.1")])):
+                  mock.patch("net_utils.resolve_hosts",
+                             lambda h: [mock.Mock(hostname=h[0], address="203.0.113.1")])):
             p.start()
             self.addCleanup(p.stop)
         self.events = []
