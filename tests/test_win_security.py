@@ -402,8 +402,10 @@ if WIN:
                 self.assertIn("ERROR", text)
                 self.assertNotIn("this info line", text)
 
-                # a bad config is refused
-                self.send(conn, {"cmd": "start", "id": 3, "config": self.config("BADCONFIG")})
+                # a bad config is refused (the marker rides in a field the helper must accept)
+                bad = self.config()
+                bad["outbounds"][0]["tag"] = "ws-BADCONFIG"
+                self.send(conn, {"cmd": "start", "id": 3, "config": bad})
                 ev = self.recv("exited", want_id=3)
                 self.assertIn("Config check", ev.get("error", ""))
 

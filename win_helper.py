@@ -30,7 +30,6 @@ import json
 import os
 import shutil
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -285,7 +284,7 @@ class _KeepAlive:
     def value_v4_mask(self, ip: str):
         net = ipaddress.ip_network(str(ip) if "/" in str(ip) else f"{ip}/32", strict=False)
         m = FWP_V4_ADDR_AND_MASK()
-        m.addr = struct.unpack("<I", socket.inet_aton(str(net.network_address)))[0]
+        m.addr = int(ipaddress.IPv4Address(str(net.network_address)))  # host byte order
         m.mask = (0xFFFFFFFF << (32 - net.prefixlen)) & 0xFFFFFFFF if net.prefixlen else 0
         self.refs.append(m)
         v = FWP_VALUE0()

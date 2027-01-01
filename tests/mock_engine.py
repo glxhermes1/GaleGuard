@@ -14,12 +14,11 @@ def main() -> None:
     text = sys.stdin.read()
     if "check" in args:
         try:
-            cfg = json.loads(text)
+            json.loads(text)
         except ValueError:
             print("bad config", file=sys.stderr)
             sys.exit(1)
-        if any(o.get("server") == "BADCONFIG" for o in cfg.get("outbounds", [])
-               if isinstance(o, dict)):
+        if "BADCONFIG" in text:
             print("config check: bad outbound", file=sys.stderr)
             sys.exit(1)
         sys.exit(0)
