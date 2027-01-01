@@ -191,7 +191,7 @@ def _dll():
     global _fwpuclnt
     if _fwpuclnt is None:
         d = WinDLL("fwpuclnt.dll")
-        d.FwpmEngineOpen0.argtypes = [c_void_p, c_uint32, c_void_p, POINTER(c_void_p), POINTER(c_void_p)]
+        d.FwpmEngineOpen0.argtypes = [c_void_p, c_uint32, c_void_p, c_void_p, POINTER(c_void_p)]
         d.FwpmEngineOpen0.restype = c_uint32
         d.FwpmEngineClose0.argtypes = [c_void_p]
         d.FwpmEngineClose0.restype = c_uint32
