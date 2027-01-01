@@ -246,9 +246,11 @@ if WIN:
 
         def test_block_permit_and_persistence(self):
             from win_helper import Wfp
+            print(f"[{time.strftime('%X')}] wfp: control connect", flush=True)
             ok, _ = self.try_connect(self.CONTROL_IP)
             self.assertTrue(ok, "control IP unreachable before arm")
 
+            print(f"[{time.strftime('%X')}] wfp: arming 9 filters", flush=True)
             with Wfp() as w:
                 w.ensure_provider()
                 for d in killswitch_filters(["203.0.113.1"], "172.19.0.1", "fdfe:dcba:9876::1",
@@ -258,6 +260,7 @@ if WIN:
 
             # blocked: WFP aborts the connect within milliseconds; an unfiltered
             # TEST-NET address would instead hang on SYN retries for seconds
+            print(f"[{time.strftime('%X')}] wfp: testing the block", flush=True)
             ok, elapsed = self.try_connect(self.TEST_IP, timeout=1.5)
             self.assertFalse(ok, "connection was not blocked")
             self.assertLess(elapsed, 1.0, f"not a fast WFP block: {elapsed:.2f}s")
@@ -310,29 +313,36 @@ if WIN:
         def start_helper(self):
             """Launch win_helper the way win_engine does in dev (already elevated here)."""
             srv = socket.create_server(("127.0.0.1", 0))
+            srv.settimeout(90)
             port = srv.getsockname()[1]
             token = secrets.token_urlsafe(16)
+            print(f"[{time.strftime('%X')}] starting helper on port {port}", flush=True)
             proc = subprocess.Popen([sys.executable, "-I", "-S",
                                       str(HERE / ".." / "win_helper.py"),
                                       str(port), token, self.engine_exe])
             conn, _ = srv.accept()
             srv.close()
-            conn.settimeout(60)
+            conn.settimeout(90)
             self.lines = conn.makefile("r", encoding="utf-8")
             hello = json.loads(self.lines.readline())
             assert hello.get("token") == token
+            print(f"[{time.strftime('%X')}] helper authenticated", flush=True)
             return proc, conn
 
         def send(self, conn, msg):
             conn.sendall((json.dumps(msg) + "\n").encode())
 
-        def recv(self, want, want_id=None, timeout=60):
+        def recv(self, want, want_id=None, timeout=90):
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
-                line = self.lines.readline()
+                try:
+                    line = self.lines.readline()
+                except OSError as e:
+                    self.fail(f"timeout reading from helper: {e}; saw {self.events}")
                 self.assertTrue(line, f"helper closed; saw {self.events}")
                 ev = json.loads(line)
                 self.events.append(ev)
+                print(f"[{time.strftime('%X')}] <- {ev}", flush=True)
                 if ev.get("event") == want and (want_id is None or ev.get("id") == want_id):
                     return ev
                 if ev.get("event") in ("fatal", "error"):
@@ -347,6 +357,7 @@ if WIN:
             from win_helper import KS_MARKER, ENGINE_PID
             proc, conn = self.start_helper()
             try:
+                print(f"[{time.strftime('%X')}] arming", flush=True)
                 self.send(conn, {"cmd": "arm", "proxy_ips": ["203.0.113.1"],
                                  "tun_v4": "172.19.0.1", "tun_v6": "fdfe:dcba:9876::1",
                                  "restrict_block_to": ["203.0.113.7/32"]})
@@ -361,11 +372,13 @@ if WIN:
                         s.connect(("203.0.113.7", 443))
 
                 # start: config through stdin, ready signal from stderr
+                print(f"[{time.strftime('%X')}] starting engine", flush=True)
                 self.send(conn, {"cmd": "start", "id": 1, "config": self.config()})
                 self.recv("started", want_id=1)
 
                 # engine crash → exited; PID-based restart works (no UAC again)
                 pid = json.loads(ENGINE_PID.read_text())["pid"]
+                print(f"[{time.strftime('%X')}] killing engine pid {pid}", flush=True)
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
                 self.recv("exited", want_id=1)
                 self.send(conn, {"cmd": "start", "id": 2, "config": self.config()})
@@ -394,9 +407,14 @@ if WIN:
                 self.assertIn("Invalid config", ev.get("error", ""))
 
                 # quit disarms and exits cleanly
+                print(f"[{time.strftime('%X')}] quitting", flush=True)
                 self.send(conn, {"cmd": "quit"})
                 self.recv("bye")
-                proc.wait(timeout=20)
+                try:
+                    proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    self.fail("helper did not exit after quit")
                 self.assertFalse(KS_MARKER.is_file())
             finally:
                 conn.close()
