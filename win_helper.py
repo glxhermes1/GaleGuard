@@ -87,7 +87,7 @@ class GUID(Structure):
 
 def _guid(u: _uuid.UUID) -> GUID:
     g = GUID()
-    memmove(g, u.bytes_le, 16)
+    memmove(addressof(g), u.bytes_le, 16)
     return g
 
 
