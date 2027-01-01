@@ -415,6 +415,7 @@ class Wfp:
             t = FWPM_FILTER_ENUM_TEMPLATE0()
             t.layerKey = _guid(layer)
             t.enumType = 1  # FWP_FILTER_ENUM_OVERLAPPING (the template carries no conditions)
+            t.actionMask = 0xFFFFFFFF  # every action; 0 would match nothing
             enum_handle = c_void_p()
             _check(self.dll.FwpmFilterCreateEnumHandle0(self.handle, byref(t), byref(enum_handle)),
                    "FwpmFilterCreateEnumHandle0")
