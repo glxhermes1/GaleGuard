@@ -322,7 +322,7 @@ def _build_filter(desc: dict, ka: _KeepAlive) -> FWPM_FILTER0:
     for kind, val in desc["conds"]:
         if kind == "flags":
             cond = ka.condition(COND_FLAGS, FWP_MATCH_FLAGS_ALL_SET,
-                                ka.value_uint64(FWP_CONDITION_FLAG_IS_LOOPBACK))
+                                ka.value_uint(FWP_CONDITION_FLAG_IS_LOOPBACK, FWP_UINT32))
         elif kind == "proto":
             cond = ka.condition(COND_IP_PROTOCOL, FWP_MATCH_EQUAL,
                                 ka.value_uint(IPPROTO_TCP if val == "tcp" else IPPROTO_UDP, FWP_UINT8))
