@@ -123,6 +123,11 @@ class FWPM_FILTER_CONDITION0(Structure):
                 ("conditionValue", FWP_VALUE0)]
 
 
+class _FilterContextUnion(Union):
+    """union { UINT64 rawContext; GUID providerContextKey } — 16 bytes on x64."""
+    _fields_ = [("rawContext", c_uint64), ("providerContextKey", GUID)]
+
+
 class FWPM_FILTER0(Structure):
     _fields_ = [
         ("filterKey", GUID),                                   # 0
@@ -136,7 +141,7 @@ class FWPM_FILTER0(Structure):
         ("numFilterConditions", c_uint32),                       # 112
         ("filterCondition", POINTER(FWPM_FILTER_CONDITION0)),    # 120
         ("action", FWPM_ACTION0),                                # 128
-        ("rawContext", c_uint64),                                # 152
+        ("rawContext", _FilterContextUnion),                      # 152
         ("reserved", POINTER(GUID)),                             # 168
         ("filterId", c_uint64),                                  # 176
         ("effectiveWeight", FWP_VALUE0),                          # 184
@@ -152,7 +157,8 @@ class FWPM_SESSION0(Structure):
 
 class FWPM_PROVIDER0(Structure):
     _fields_ = [("providerKey", GUID), ("displayData", FWPM_DISPLAY_DATA0),
-                ("flags", c_uint32), ("_pad", c_uint32), ("providerData", FWP_BYTE_BLOB)]
+                ("flags", c_uint32), ("_pad", c_uint32), ("providerData", FWP_BYTE_BLOB),
+                ("serviceName", c_wchar_p)]
 
 
 class FWPM_SUBLAYER0(Structure):
@@ -175,6 +181,7 @@ assert sizeof(FWP_VALUE0) == 16, sizeof(FWP_VALUE0)
 assert sizeof(FWPM_SESSION0) == 72, sizeof(FWPM_SESSION0)
 assert sizeof(FWPM_FILTER_ENUM_TEMPLATE0) == 72, sizeof(FWPM_FILTER_ENUM_TEMPLATE0)
 assert sizeof(FWPM_SUBLAYER0) == 72, sizeof(FWPM_SUBLAYER0)
+assert sizeof(FWPM_PROVIDER0) == 64, sizeof(FWPM_PROVIDER0)
 
 _fwpuclnt = None
 
