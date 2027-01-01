@@ -406,14 +406,15 @@ class Wfp:
         return fid.value
 
     def our_filter_ids(self) -> list:
-        """IDs of every filter added under our provider, in the two layers we use."""
+        """IDs of every filter added under our provider, in the two layers we use.
+        The template filters by layer; ours are picked by the provider GUID read
+        back from each returned filter (which also re-validates the struct layout)."""
         ids = []
+        ours = PROVIDER_GUID.bytes_le
         for layer in (LAYER_CONNECT_V4, LAYER_CONNECT_V6):
-            provider_guid = _guid(PROVIDER_GUID)
             t = FWPM_FILTER_ENUM_TEMPLATE0()
-            t.providerKey = cast(byref(provider_guid), POINTER(GUID))
             t.layerKey = _guid(layer)
-            t.enumType = 0  # FWP_FILTER_ENUM_FULLY_CONTAINED (no conditions in the template)
+            t.enumType = 1  # FWP_FILTER_ENUM_OVERLAPPING (the template carries no conditions)
             enum_handle = c_void_p()
             _check(self.dll.FwpmFilterCreateEnumHandle0(self.handle, byref(t), byref(enum_handle)),
                    "FwpmFilterCreateEnumHandle0")
@@ -424,7 +425,9 @@ class Wfp:
                     _check(self.dll.FwpmFilterEnum0(self.handle, enum_handle, 500, byref(entries), byref(num)),
                            "FwpmFilterEnum0")
                     for i in range(num.value):
-                        ids.append(int(entries[i].contents.filterId))
+                        f = entries[i].contents
+                        if f.providerKey and bytes(f.providerKey.contents) == ours:
+                            ids.append(int(f.filterId))
                     self.dll.FwpmFreeMemory0(addressof(entries))
                     if not num.value:
                         break
