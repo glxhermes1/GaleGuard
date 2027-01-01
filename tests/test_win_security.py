@@ -256,7 +256,7 @@ if WIN:
                 for d in killswitch_filters(["203.0.113.1"], "172.19.0.1", "fdfe:dcba:9876::1",
                                             restrict_block_to=[f"{self.TEST_IP}/32"]):
                     w.add_filter(d)
-                self.assertGreaterEqual(len(w.our_filter_ids()), 9)
+                self.assertGreaterEqual(len(w.our_filter_ids()), 8)  # 5 permits + 1 proxy + 2 catch-alls
 
             # blocked: WFP aborts the connect within milliseconds; an unfiltered
             # TEST-NET address would instead hang on SYN retries for seconds
@@ -275,7 +275,7 @@ if WIN:
 
             # the filters are persistent, not bound to any process: "killing the
             # engine/helper" leaves them in place (that is the fail-closed design)
-            self.assertEqual(self.filter_count(), 9)
+            self.assertEqual(self.filter_count(), 8)
 
             self.sweep()
             self.assertEqual(self.filter_count(), 0)
@@ -377,7 +377,15 @@ if WIN:
                 self.recv("started", want_id=1)
 
                 # engine crash → exited; PID-based restart works (no UAC again)
-                pid = json.loads(ENGINE_PID.read_text())["pid"]
+                deadline = time.monotonic() + 5
+                pid = None
+                while time.monotonic() < deadline:
+                    try:
+                        pid = json.loads(ENGINE_PID.read_text())["pid"]
+                        break
+                    except (OSError, ValueError, KeyError):
+                        time.sleep(0.1)
+                self.assertIsNotNone(pid, "engine pid file was not written")
                 print(f"[{time.strftime('%X')}] killing engine pid {pid}", flush=True)
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
                 self.recv("exited", want_id=1)

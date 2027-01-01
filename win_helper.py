@@ -840,8 +840,8 @@ class Helper:
         for line in proc.stderr:
             if not started and "sing-box started" in line:
                 started = True
+                _write_pid(ENGINE_PID, proc.pid, self.engine)  # before the event: the app may read it right away
                 self.send("started", id=run_id)
-                _write_pid(ENGINE_PID, proc.pid, self.engine)
             self.log.write(line)
         proc.wait()
         try:
