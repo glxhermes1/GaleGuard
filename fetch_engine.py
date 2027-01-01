@@ -7,6 +7,7 @@ Usage: python fetch_engine.py [--version 1.14.4] [--sha256 <expected>]
 import argparse
 import hashlib
 import io
+import json
 import platform
 import shutil
 import sys
@@ -73,6 +74,12 @@ def download_engine(version: str = VERSION, sha256: Optional[str] = SHA256,
         if ENGINE_EXE.name not in names:
             raise ValueError(f"The download does not contain {ENGINE_EXE.name}.")
         (Path(tmp) / ENGINE_EXE.name).chmod(0o755)
+        # The manifest lets the elevated helper verify the engine is the file we
+        # installed here, not one swapped in the writable install directory.
+        (Path(tmp) / "SHA256").write_text(json.dumps(
+            {"sha256": hashlib.sha256((Path(tmp) / ENGINE_EXE.name).read_bytes()).hexdigest(),
+             "version": version, "archive_sha256": digest}))
+        names.append("SHA256")
         for name in sorted(names, key=lambda n: n == ENGINE_EXE.name):
             shutil.move(str(Path(tmp) / name), str(dest / name))
     return digest

@@ -12,7 +12,7 @@ from captcha import show_captcha
 from engine import ConnectTarget, create_engine
 from fetch_engine import VERSION, download_engine
 from net_utils import best_latency_async, intercepted, public_ip_via_tunnel
-from paths import APP_NAME, DOMAIN_CACHE, ENGINE_EXE, ICON_PATH, LOG_DIR
+from paths import APP_NAME, DOMAIN_CACHE, ENGINE_EXE, ICON_PATH, KS_MARKER, LOG_DIR
 from secrets_store import SecretStore, StoredSecrets
 from tray import TrayIcon
 import single_instance
@@ -21,6 +21,15 @@ from windscribe_api import ApiError, NetworkError, ProxyCreds, WindscribeApi
 
 log = logging.getLogger("ui")
 ACTIVE = ("connecting", "connected", "reconnecting")
+
+
+def killswitch_armed() -> bool:
+    """True if a firewall kill switch from an earlier session may still be blocking
+    the network (left behind by a crash or a reboot, by design)."""
+    try:
+        return bool(__import__("json").loads(KS_MARKER.read_text()).get("armed"))
+    except (OSError, ValueError, AttributeError):
+        return False
 STATES = {  # title, colour
     "idle": ("Not connected", ft.Colors.OUTLINE),
     "connecting": ("Connecting…", ft.Colors.AMBER),
@@ -197,15 +206,23 @@ class App:
             if not sess.session_auth_hash:
                 raise ApiError("Sign-in returned no session.")
             creds = self.api.get_server_credentials(sess.session_auth_hash)
-            self.store.save(StoredSecrets(sess.username or user, sess.session_auth_hash,
-                                          creds.username, creds.password))
-            return sess, creds, self.api.get_server_list(sess)
+            note = ""
+            try:
+                self.store.save(StoredSecrets(sess.username or user, sess.session_auth_hash,
+                                               creds.username, creds.password))
+            except Exception as e:  # noqa: BLE001 - signing in still works, only the disk copy failed
+                log.exception("Could not save the sign-in")
+                note = f"Could not save your sign-in for next time: {e}"
+            return sess, creds, self.api.get_server_list(sess), note
         try:
             result = await asyncio.to_thread(work)
         except Exception as e:  # noqa: BLE001
             log.exception("Sign-in failed")
             return self.login_error(str(e))
-        self.signed_in(*result)
+        self.signed_in(*result[:3])
+        if result[3]:
+            self.info.value = result[3] + "\nSign-in works until you close WindBro."
+            self.info.update()
 
     async def restore(self, _e=None) -> None:
         def work():
@@ -229,7 +246,11 @@ class App:
                 log.warning("Could not restore session: %s", e)
                 if delay is None:
                     self.retry_btn.visible = True
-                    return self.login_error("Can’t reach Windscribe. Your sign-in is still saved.")
+                    msg = "Can’t reach Windscribe. Your sign-in is still saved."
+                    if killswitch_armed():
+                        msg = ("Can’t reach Windscribe — a kill switch from an earlier session is "
+                               "still blocking the network. Use ↻ (Reset network), then try again.")
+                    return self.login_error(msg)
                 await asyncio.sleep(delay)
             except Exception as e:  # noqa: BLE001 - keep the saved session; only Sign out deletes it
                 log.exception("Could not restore session")
@@ -455,7 +476,9 @@ class App:
                 if self.state == "idle":
                     await asyncio.to_thread(self.engine.stop)
                 return
-            ip = await asyncio.to_thread(public_ip_via_tunnel)
+            if not self.engine.probe_url:
+                raise RuntimeError("the engine did not open its local probe proxy")
+            ip = await asyncio.to_thread(public_ip_via_tunnel, self.engine.probe_url)
             if mine == self.attempt:
                 last_location.save(country, dc_id)
                 self.set_state("connected", f"{label}\nPublic IP: {ip}")
@@ -538,6 +561,7 @@ class App:
                     await self.page.window.to_front()
                 elif kind == "quit":
                     await asyncio.to_thread(self.engine.stop)
+                    await asyncio.to_thread(self.engine.shutdown)
                     self.tray.stop()
                     await self.page.window.destroy()
                     return
@@ -552,7 +576,9 @@ class App:
                     self.set_state("connected", self.active or "")
                 elif kind == "lost":
                     log.error("Engine lost: %s", msg)
-                    self.set_state("error", f"Engine stopped and could not restart.\n{msg}")
+                    self.set_state("error", f"Engine stopped and could not restart.\n{msg}\n"
+                                           "The kill switch is still blocking direct traffic. "
+                                           "Use ↻ (Reset network) to restore internet, or Connect to try again.")
 
     async def speed(self) -> None:
         last = None

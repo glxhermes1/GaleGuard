@@ -12,7 +12,7 @@ os.environ["PYACCESS_DATA_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import windscribe_api as w  # noqa: E402
-from config_builder import ResolvedHost, build_config, parent_domain  # noqa: E402
+from config_builder import ProbeAuth, ResolvedHost, build_config, parent_domain  # noqa: E402
 
 
 class FakeResp:
@@ -146,12 +146,20 @@ class ApiFlowTests(unittest.TestCase):
         self.assertEqual(w.WindscribeApi(opener=op, domain_cache=cache).working_domain, "totallyacdn.com")
 
     def test_dynamic_domain(self):
+        op = FakeOpener({"dns-query": {"Answer": [{"data": "\"deepstateplatypus.com\""}]},
+                         "api.deepstateplatypus.com": {"data": {"token": "T"}}},
+                        fail_hosts=("api.windscribe.com", "api.totallyacdn.com"))
+        api = w.WindscribeApi(opener=op, clock=lambda: 1)
+        self.assertEqual(api.request_auth_token("a", "b").token, "T")
+        self.assertEqual(api.working_domain, "deepstateplatypus.com")
+
+    def test_untrusted_dynamic_domain_is_ignored(self):
         op = FakeOpener({"dns-query": {"Answer": [{"data": "\"example-dyn.net\""}]},
                          "api.example-dyn.net": {"data": {"token": "T"}}},
                         fail_hosts=("api.windscribe.com", "api.totallyacdn.com"))
         api = w.WindscribeApi(opener=op, clock=lambda: 1)
-        self.assertEqual(api.request_auth_token("a", "b").token, "T")
-        self.assertEqual(api.working_domain, "example-dyn.net")
+        with self.assertRaises(w.ApiError):  # never sends the password there
+            api.request_auth_token("a", "b")
 
     def test_all_domains_fail(self):
         api, _ = self.make({}, fail=("windscribe.com", "totallyacdn.com", "1.1.1.1"))
@@ -162,7 +170,14 @@ class ApiFlowTests(unittest.TestCase):
 class ConfigTests(unittest.TestCase):
     def cfg(self, n=2):
         hosts = [ResolvedHost(f"h{i}.totallyacdn.com", f"203.0.113.{i}") for i in range(1, n + 1)]
-        return build_config(hosts, "u", "p", "log.txt", ["python.exe", "pythonw.exe"])
+        return build_config(hosts, "u", "p", "log.txt", ["python.exe", "pythonw.exe"],
+                            ProbeAuth(20808, "probe-u", "probe-p"))
+
+    def test_probe_proxy_requires_credentials(self):
+        c = self.cfg()
+        mixed = [i for i in c["inbounds"] if i["type"] == "mixed"][0]
+        self.assertEqual(mixed["listen"], "127.0.0.1")
+        self.assertEqual(mixed["users"], [{"username": "probe-u", "password": "probe-p"}])
 
     def test_outbounds(self):
         c = self.cfg(3)

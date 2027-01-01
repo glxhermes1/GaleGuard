@@ -14,6 +14,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -26,6 +28,32 @@ CLIENT_AUTH_SALT = "952b4412f002315aa50751032fcaab03"
 SECURE_TOKEN_SALT = "if_you_copy_this_you_might_die_a_painful_death"
 STATIC_DOMAINS = ("windscribe.com", "totallyacdn.com")
 DYNAMIC_HOST_RECORD = "dynamic-api-host.windscribe.com"
+
+# Only these registrable domains (or their subdomains) may receive the login
+# password or the session token. The dynamic-host TXT record currently returns
+# deepstateplatypus.com, which Windscribe also owns. A domain outside this set is
+# never contacted, so a tampered cache file or DNS answer cannot steal credentials.
+TRUSTED_API_DOMAINS = ("windscribe.com", "totallyacdn.com", "deepstateplatypus.com")
+
+_HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+                         r"(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+
+
+def is_trusted_api_domain(domain) -> bool:
+    """True only for a well-formed hostname inside a known Windscribe registrable domain.
+
+    Blocks anything that is not a plain DNS name (schemes, credentials, unicode,
+    whitespace), and any registrable domain other than the ones Windscribe uses.
+    """
+    if not isinstance(domain, str) or not domain or len(domain) > 253:
+        return False
+    d = domain.strip().strip(".").lower()
+    if not _HOSTNAME_RE.match(d):
+        return False
+    labels = d.split(".")
+    if len(labels) < 2:
+        return False
+    return ".".join(labels[-2:]) in TRUSTED_API_DOMAINS
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 MAX_TUNNEL_HOSTS = 4
@@ -215,7 +243,11 @@ class WindscribeApi:
         self.working_domain: Optional[str] = None
         try:
             if domain_cache and domain_cache.is_file():
-                self.working_domain = domain_cache.read_text().strip() or None
+                cached = domain_cache.read_text().strip() or None
+                if cached is not None and not is_trusted_api_domain(cached):
+                    logging.warning("Ignoring untrusted cached API domain %r", cached)
+                else:
+                    self.working_domain = cached
         except OSError:
             pass
 
@@ -273,7 +305,9 @@ class WindscribeApi:
             candidates.append(self.working_domain)
         candidates += [d for d in STATIC_DOMAINS if d != self.working_domain]
         last: Optional[Exception] = None
+        tried = 0
         for domain in candidates:
+            tried += 1
             try:
                 return self._send_once(domain, method, path_factory, body, bearer, assets)
             except ApiError:
@@ -283,12 +317,13 @@ class WindscribeApi:
         try:
             dyn = self._resolve_dynamic_domain()
             if dyn and dyn not in candidates:
+                tried += 1
                 return self._send_once(dyn, method, path_factory, body, bearer, assets)
         except ApiError:
             raise
         except (OSError, ValueError) as e:
             last = e
-        raise NetworkError(f"Can't reach the Windscribe API (all domains failed): {last}")
+        raise NetworkError(f"Can't reach the Windscribe API (all {tried} trusted domains failed): {last}")
 
     def _send_once(self, domain, method, path_factory, body, bearer, assets):
         host = ("assets." if assets else "api.") + domain
@@ -336,4 +371,8 @@ class WindscribeApi:
             doc = json.loads(resp.read().decode("utf-8", "replace"))
         answers = doc.get("Answer") or []
         txt = answers[0].get("data") if answers else None
-        return txt.strip().strip('"') if txt else None
+        domain = txt.strip().strip('"') if txt else None
+        if domain is not None and not is_trusted_api_domain(domain):
+            logging.warning("Ignoring untrusted dynamic API domain %r", domain)
+            return None
+        return domain

@@ -18,8 +18,8 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
-from config_builder import build_config
-from engine import Engine, EngineError
+from config_builder import build_config, new_probe_auth
+from engine import Engine, EngineError, _RemoteProc
 from paths import ENGINE_EXE, LOG_PATH
 
 log = logging.getLogger("mac_engine")
@@ -65,23 +65,6 @@ def dns_goes_through_tunnel(timeout: float = 8.0) -> bool:
     return False
 
 
-class _RemoteProc:
-    """The engine process as seen from the app; stands in for subprocess.Popen in Engine."""
-
-    def __init__(self, run_id: int) -> None:
-        self.id = run_id
-        self.started, self.done = threading.Event(), threading.Event()
-        self.error = ""
-
-    def poll(self) -> Optional[int]:
-        return 0 if self.done.is_set() else None
-
-    def wait(self, timeout: Optional[float] = None) -> int:
-        if not self.done.wait(timeout):
-            raise subprocess.TimeoutExpired("sing-box", timeout or 0)
-        return 0
-
-
 class MacEngine(Engine):
     def __init__(self, on_event: Optional[Callable[..., None]] = None):
         super().__init__(on_event)
@@ -116,8 +99,10 @@ class MacEngine(Engine):
             t = self.target
             assert t is not None
             self.tun_name = free_tun_name()
+            self.probe = new_probe_auth()
             # No process names: nothing on this Mac skips the tunnel except local network traffic.
             cfg = build_config(self._hosts, t.creds.username, t.creds.password, None, [],
+                               probe=self.probe,
                                tun_name=self.tun_name, fake_ip_range=MAC_FAKE_IP_RANGE)
             LOG_PATH.unlink(missing_ok=True)
             self._run(cfg, TUN_DNS, gen)

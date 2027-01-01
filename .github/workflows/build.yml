@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     tags: ["v*"]        # pushing a tag like v1.0.0 also creates a Release
+    branches: [main]
   workflow_dispatch:     # "Run workflow" button on the Actions tab
 
 permissions:
@@ -12,20 +13,34 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-python@v6
+      # v6 (pinned by commit SHA)
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      # v6 (pinned by commit SHA)
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: "3.12"
 
       - name: Install dependencies
         run: pip install -r requirements.txt flet-cli==1.1.3 pyinstaller==6.22.3
 
+      - name: Check the runner is elevated
+        # the kill-switch and helper tests need WFP, which needs an admin token
+        run: python -c "import ctypes; assert ctypes.windll.shell32.IsUserAnAdmin(), 'runner is not elevated'"
+
+      - name: Build the mock engine for the helper tests
+        run: pyinstaller --onefile --name mock-engine --distpath tests/dist tests/mock_engine.py
+
       - name: Run tests
-        run: python -m unittest tests/test_core.py
+        env:
+          WINDRO_MOCK_ENGINE: ${{ github.workspace }}\tests\dist\mock-engine.exe
+        run: python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Build exe
-        run: flet pack main.py --name WindBro --icon favicon.ico --uac-admin --yes
+        run: flet pack main.py --name WindBro --icon favicon.ico --yes
+
+      - name: The exe must not demand Administrator
+        # elevation is limited to the engine helper (requireAdministrator is not allowed here)
+        run: python -c "d=open('dist/WindBro.exe','rb').read(); assert b'requireAdministrator' not in d, 'exe demands admin'; assert b'asInvoker' in d, 'exe manifest is not asInvoker'; print('manifest OK: asInvoker')"
 
       - name: Add sing-box engine and icon
         shell: bash
@@ -34,11 +49,20 @@ jobs:
           cp -r engine dist/
           cp favicon.ico README.md dist/
 
-      - name: Upload build
-        uses: actions/upload-artifact@v6
+      - name: Compute SHA-256
+        shell: bash
+        run: |
+          cd dist && 7z a ../WindBro-windows-x64.zip . && cd ..
+          sha256sum WindBro-windows-x64.zip | awk '{print $1}' > WindBro-windows-x64.zip.sha256
+          cat WindBro-windows-x64.zip.sha256
+
+      # v6 (pinned by commit SHA)
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: WindBro-windows-x64
-          path: dist/
+          path: |
+            dist/
+            WindBro-windows-x64.zip.sha256
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
@@ -46,5 +70,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd dist && 7z a ../WindBro-windows-x64.zip . && cd ..
-          gh release create "$GITHUB_REF_NAME" WindBro-windows-x64.zip --generate-notes || gh release upload "$GITHUB_REF_NAME" WindBro-windows-x64.zip --clobber
+          gh release create "$GITHUB_REF_NAME" WindBro-windows-x64.zip WindBro-windows-x64.zip.sha256 --generate-notes || gh release upload "$GITHUB_REF_NAME" WindBro-windows-x64.zip WindBro-windows-x64.zip.sha256 --clobber
+
+      - name: Remove any test kill-switch filters (always)
+        if: always()
+        run: python -c "import sys; sys.path.insert(0, '.'); from win_helper import Wfp;
+          with Wfp() as w: print('swept', w.sweep(), 'test filters')"

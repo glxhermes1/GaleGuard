@@ -9,7 +9,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
-from config_builder import PROBE_PORT, ResolvedHost
+from config_builder import ResolvedHost
 
 _KNOWN: dict = {}  # hostname -> last address that worked (used only if a lookup fails)
 _NO_PROXY = urllib.request.ProxyHandler({})
@@ -73,10 +73,11 @@ def best_latency(hostnames: list) -> Optional[int]:
     return min(vals) if vals else None
 
 
-def public_ip_via_tunnel(timeout: float = 10.0) -> str:
-    """This app's own traffic goes direct, so the check goes through the engine's local probe listener."""
-    proxy = f"http://127.0.0.1:{PROBE_PORT}"
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+def public_ip_via_tunnel(proxy_url: str, timeout: float = 10.0) -> str:
+    """This app's own traffic goes direct, so the check goes through the engine's local
+    probe listener, using that launch's credentials (they change on every engine start)."""
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
     with opener.open("https://api.ipify.org", timeout=timeout) as r:
         return r.read().decode().strip()
 

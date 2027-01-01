@@ -16,6 +16,10 @@ from paths import SECRETS_PATH
 
 KEYCHAIN_ITEM = ("WindBro", "session")  # service, account
 
+# Ties the DPAPI blob to this app, so another program running as the same user
+# cannot simply call CryptProtectData itself and swap the file.
+_DPAPI_ENTROPY = b"WindBro-secrets-v2"
+
 
 @dataclass
 class StoredSecrets:
@@ -29,14 +33,20 @@ class _Blob(ctypes.Structure):
     _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
 
-def _crypt(data: bytes, protect: bool) -> bytes:
+def _crypt(data: bytes, protect: bool, entropy: bytes) -> bytes:
     crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
     kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    if entropy:
+        ebuf = ctypes.create_string_buffer(entropy, len(entropy))
+        eb = _Blob(len(entropy), ctypes.cast(ebuf, ctypes.POINTER(ctypes.c_char)))
+        eptr = ctypes.byref(eb)
+    else:
+        eptr = None
     buf = ctypes.create_string_buffer(data, len(data))
     inb = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
     out = _Blob()
     fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
-    ok = fn(ctypes.byref(inb), None, None, None, None, 0, ctypes.byref(out))
+    ok = fn(ctypes.byref(inb), None, eptr, None, None, 0, ctypes.byref(out))
     if not ok:
         raise ctypes.WinError()
     try:
@@ -58,14 +68,14 @@ def _keychain(action):
 
 class SecretStore:
     def save(self, s: StoredSecrets) -> None:
+        """Store the secrets. Raises (OSError/WindowsError) if storing failed:
+        the caller must tell the user, not lose the error silently."""
         if sys.platform == "darwin":
-            return _keychain(lambda k: k.set_password(*KEYCHAIN_ITEM, json.dumps(asdict(s))))
+            _keychain(lambda k: k.set_password(*KEYCHAIN_ITEM, json.dumps(asdict(s))))
+            return
         if os.name != "nt":
             return
-        try:
-            SECRETS_PATH.write_bytes(_crypt(json.dumps(asdict(s)).encode(), True))
-        except OSError:
-            pass
+        SECRETS_PATH.write_bytes(_crypt(json.dumps(asdict(s)).encode(), True, _DPAPI_ENTROPY))
 
     def load(self) -> Optional[StoredSecrets]:
         if sys.platform == "darwin":
@@ -76,9 +86,24 @@ class SecretStore:
                 return None
         if os.name != "nt" or not SECRETS_PATH.is_file():
             return None
+        raw = SECRETS_PATH.read_bytes()
         try:
-            return StoredSecrets(**json.loads(_crypt(SECRETS_PATH.read_bytes(), False)))
-        except Exception:  # noqa: BLE001 - corrupt or from another account
+            data = _crypt(raw, False, _DPAPI_ENTROPY)
+        except Exception:  # noqa: BLE001
+            # saved by WindBro 1.0 without entropy: read it and re-save with entropy
+            try:
+                data = _crypt(raw, False, b"")
+            except Exception:  # noqa: BLE001 - corrupt or from another account
+                return None
+            try:
+                secrets = StoredSecrets(**json.loads(data))
+                self.save(secrets)
+                return secrets
+            except Exception:  # noqa: BLE001
+                return None
+        try:
+            return StoredSecrets(**json.loads(data))
+        except (ValueError, TypeError):
             return None
 
     def clear(self) -> None:
@@ -89,4 +114,4 @@ class SecretStore:
         try:
             SECRETS_PATH.unlink(missing_ok=True)
         except OSError:
-            pass
+            logging.warning("Could not remove %s", SECRETS_PATH, exc_info=True)

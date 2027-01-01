@@ -21,11 +21,19 @@ def _data_dir() -> Path:
 APP_DIR = Path(os.environ.get("PYACCESS_DATA_DIR") or _data_dir())
 APP_DIR.mkdir(parents=True, exist_ok=True)
 
+# Windows: %PROGRAMDATA%\WindBro is written by the elevated helper and read by the app.
+# (WINDRO_STATE_DIR exists so tests can point it at a scratch directory.)
+if sys.platform == "win32":
+    STATE_DIR = Path(os.environ.get("WINDRO_STATE_DIR")
+                     or Path(os.environ.get("PROGRAMDATA", Path.home())) / "WindBro")
+else:
+    STATE_DIR = APP_DIR
+KS_MARKER = STATE_DIR / "killswitch.json"   # exists while the firewall kill switch is armed
+
 APP_NAME = "WindBro"
 ICON_PATH = ROOT / "favicon.ico"
 ENGINE_EXE = ROOT / "engine" / ("sing-box.exe" if os.name == "nt" else "sing-box")
-CONFIG_PATH = APP_DIR / "config.json"
-LOG_DIR = ROOT / "logs"
+LOG_DIR = APP_DIR / "logs"   # user-writable even when the app is installed read-only
 LOG_DIR.mkdir(exist_ok=True)
 APP_LOG = LOG_DIR / "log"
 LOG_PATH = LOG_DIR / "engine.log"

@@ -16,7 +16,7 @@ if sys.platform != "darwin":
 
 import mac_engine  # noqa: E402
 import secrets_store  # noqa: E402
-from config_builder import build_config  # noqa: E402
+from config_builder import build_config, new_probe_auth  # noqa: E402
 from engine import ConnectTarget, EngineError  # noqa: E402
 from windscribe_api import ProxyCreds  # noqa: E402
 
@@ -140,11 +140,13 @@ class MacEngineTests(unittest.TestCase):
 class MacConfigTests(unittest.TestCase):
     def test_only_the_local_network_goes_direct(self):
         host = mock.Mock(hostname="h.example.com", address="203.0.113.1")
-        c = build_config([host], "u", "p", None, [], tun_name="utun99", fake_ip_range="198.19.0.0/16")
+        c = build_config([host], "u", "p", None, [], probe=new_probe_auth(),
+                         tun_name="utun99", fake_ip_range="198.19.0.0/16")
         self.assertEqual([r for r in c["route"]["rules"] if r.get("outbound") == "direct"],
                          [{"ip_is_private": True, "action": "route", "outbound": "direct"}])
         self.assertEqual(c["inbounds"][0]["interface_name"], "utun99")
         self.assertNotIn("output", c["log"])
+        self.assertTrue(c["inbounds"][1]["users"])  # the probe proxy needs credentials
 
     def test_vpn_detection(self):
         for name, expected in (("en0", None), ("utun5", "utun5"), ("ppp0", "ppp0")):

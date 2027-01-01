@@ -1,8 +1,9 @@
 """Builds the sing-box config (sing-box 1.12+ format), modelled on acylicide/access."""
 from __future__ import annotations
 
+import secrets as _secrets
 from dataclasses import dataclass
-from typing import Optional
+from urllib.parse import quote
 
 from paths import CACHE_DB
 
@@ -10,7 +11,6 @@ TUN_NAME = "PyAccess"
 TUN_V4 = "172.19.0.1"
 TUN_V6 = "fdfe:dcba:9876::1"
 FAKE_IP_RANGE = "198.18.0.0/15"
-PROBE_PORT = 20808
 PROXY_TAG = "proxy"
 # Windows' connectivity check needs real DNS answers.
 ALWAYS_REAL_DNS = ("msftncsi.com", "msftconnecttest.com")
@@ -22,14 +22,33 @@ class ResolvedHost:
     address: str
 
 
+@dataclass(frozen=True)
+class ProbeAuth:
+    """Credentials for the engine's local probe proxy: only this app may use it."""
+    port: int
+    username: str
+    password: str
+
+    @property
+    def url(self) -> str:
+        return (f"http://{quote(self.username)}:{quote(self.password)}"
+                f"@127.0.0.1:{self.port}")
+
+
+def new_probe_auth() -> ProbeAuth:
+    """A random port and random credentials: unguessable by other local processes."""
+    return ProbeAuth(30000 + _secrets.randbelow(20000),
+                     _secrets.token_urlsafe(9), _secrets.token_urlsafe(9))
+
+
 def parent_domain(host: str) -> str:
     labels = host.strip(".").split(".")
     return ".".join(labels[-2:]) if len(labels) > 2 else host.strip(".")
 
 
 def build_config(hosts: list, username: str, password: str, log_path: Optional[str],
-                 app_process_names: list, port: int = 443, tun_name: str = TUN_NAME,
-                 fake_ip_range: str = FAKE_IP_RANGE) -> dict:
+                 app_process_names: list, probe: ProbeAuth, port: int = 443,
+                 tun_name: str = TUN_NAME, fake_ip_range: str = FAKE_IP_RANGE) -> dict:
     if not hosts:
         raise ValueError("At least one proxy host is required.")
 
@@ -89,7 +108,8 @@ def build_config(hosts: list, username: str, password: str, log_path: Optional[s
                 "address": [f"{TUN_V4}/30", f"{TUN_V6}/126"],
                 "mtu": 9000, "auto_route": True, "strict_route": True, "stack": "mixed",
             },
-            {"type": "mixed", "tag": "probe-in", "listen": "127.0.0.1", "listen_port": PROBE_PORT},
+            {"type": "mixed", "tag": "probe-in", "listen": "127.0.0.1", "listen_port": probe.port,
+             "users": [{"username": probe.username, "password": probe.password}]},
         ],
         "outbounds": outbounds,
         "route": {
