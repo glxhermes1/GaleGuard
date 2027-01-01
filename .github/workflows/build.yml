@@ -25,6 +25,7 @@ jobs:
 
       - name: Check the runner is elevated
         # the kill-switch and helper tests need WFP, which needs an admin token
+        shell: bash
         run: python -c "import ctypes; assert ctypes.windll.shell32.IsUserAnAdmin(), 'runner is not elevated'"
 
       - name: Build the mock engine for the helper tests
@@ -40,7 +41,14 @@ jobs:
 
       - name: The exe must not demand Administrator
         # elevation is limited to the engine helper (requireAdministrator is not allowed here)
-        run: python -c "d=open('dist/WindBro.exe','rb').read(); assert b'requireAdministrator' not in d, 'exe demands admin'; assert b'asInvoker' in d, 'exe manifest is not asInvoker'; print('manifest OK: asInvoker')"
+        shell: bash
+        run: |
+          python - <<'EOF'
+          d = open('dist/WindBro.exe', 'rb').read()
+          assert b'requireAdministrator' not in d, 'exe demands admin'
+          assert b'asInvoker' in d, 'exe manifest is not asInvoker'
+          print('manifest ok, asInvoker')
+          EOF
 
       - name: Add sing-box engine and icon
         shell: bash
@@ -74,5 +82,12 @@ jobs:
 
       - name: Remove any test kill-switch filters (always)
         if: always()
-        run: python -c "import sys; sys.path.insert(0, '.'); from win_helper import Wfp;
-          with Wfp() as w: print('swept', w.sweep(), 'test filters')"
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import sys
+          sys.path.insert(0, '.')
+          from win_helper import Wfp
+          with Wfp() as w:
+              print('swept', w.sweep(), 'test filters')
+          EOF
