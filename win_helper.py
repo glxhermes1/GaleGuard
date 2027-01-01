@@ -406,29 +406,30 @@ class Wfp:
         return fid.value
 
     def our_filter_ids(self) -> list:
-        """IDs of every filter added under our provider (any layer)."""
-        provider_guid = _guid(PROVIDER_GUID)
-        t = FWPM_FILTER_ENUM_TEMPLATE0()
-        t.providerKey = cast(byref(provider_guid), POINTER(GUID))
-        t.layerKey = GUID()  # GUID_NULL: every layer
-        t.enumType = 0  # FWP_FILTER_ENUM_NORMAL
-        enum_handle = c_void_p()
-        _check(self.dll.FwpmFilterCreateEnumHandle0(self.handle, byref(t), byref(enum_handle)),
-               "FwpmFilterCreateEnumHandle0")
+        """IDs of every filter added under our provider, in the two layers we use."""
         ids = []
-        try:
-            entries = POINTER(POINTER(FWPM_FILTER0))()
-            num = c_uint32(0)
-            while True:
-                _check(self.dll.FwpmFilterEnum0(self.handle, enum_handle, 500, byref(entries), byref(num)),
-                       "FwpmFilterEnum0")
-                for i in range(num.value):
-                    ids.append(int(entries[i].contents.filterId))
-                self.dll.FwpmFreeMemory0(addressof(entries))
-                if not num.value:
-                    break
-        finally:
-            self.dll.FwpmFilterDestroyEnumHandle0(self.handle, enum_handle)
+        for layer in (LAYER_CONNECT_V4, LAYER_CONNECT_V6):
+            provider_guid = _guid(PROVIDER_GUID)
+            t = FWPM_FILTER_ENUM_TEMPLATE0()
+            t.providerKey = cast(byref(provider_guid), POINTER(GUID))
+            t.layerKey = _guid(layer)
+            t.enumType = 0  # FWP_FILTER_ENUM_FULLY_CONTAINED (no conditions in the template)
+            enum_handle = c_void_p()
+            _check(self.dll.FwpmFilterCreateEnumHandle0(self.handle, byref(t), byref(enum_handle)),
+                   "FwpmFilterCreateEnumHandle0")
+            try:
+                entries = POINTER(POINTER(FWPM_FILTER0))()
+                num = c_uint32(0)
+                while True:
+                    _check(self.dll.FwpmFilterEnum0(self.handle, enum_handle, 500, byref(entries), byref(num)),
+                           "FwpmFilterEnum0")
+                    for i in range(num.value):
+                        ids.append(int(entries[i].contents.filterId))
+                    self.dll.FwpmFreeMemory0(addressof(entries))
+                    if not num.value:
+                        break
+            finally:
+                self.dll.FwpmFilterDestroyEnumHandle0(self.handle, enum_handle)
         return ids
 
     def delete(self, filter_id: int) -> None:
