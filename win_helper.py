@@ -383,6 +383,7 @@ class Wfp:
         provider_guid = _guid(PROVIDER_GUID)
         p = FWPM_PROVIDER0()
         p.providerKey = provider_guid
+        p.flags = 0x1  # FWPM_PROVIDER_FLAG_PERSISTENT: persistent filters need it
         p.displayData.name = "WindBro"
         p.displayData.description = "WindBro VPN kill switch filters"
         _check(self.dll.FwpmProviderAdd0(self.handle, byref(p), None),
@@ -391,6 +392,7 @@ class Wfp:
         sublayer_guid = _guid(SUBLAYER_GUID)
         s = FWPM_SUBLAYER0()
         s.subLayerKey = sublayer_guid
+        s.flags = 0x1  # FWPM_SUBLAYER_FLAG_PERSISTENT
         s.displayData.name = "WindBro kill switch"
         s.providerKey = cast(byref(provider_guid), POINTER(GUID))
         s.weight = 0x7000  # above the Windows Firewall sublayers: our block must win
